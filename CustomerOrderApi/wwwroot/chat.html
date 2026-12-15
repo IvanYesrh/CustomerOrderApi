@@ -1,0 +1,252 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>CustomerOrderApi — Chat</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.5/signalr.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+        }
+
+        #messagesList {
+            max-height: 400px;
+            overflow-y: auto;
+            border: 1px solid #ccc;
+            padding: 10px;
+        }
+
+        li {
+            margin-bottom: 6px;
+        }
+    </style>
+</head>
+<body>
+    <h2>Чат (SignalR)</h2>
+
+    <div id="loginBlock">
+        <label>Логин: </label>
+        <input id="loginInput" /><br />
+        <label>Пароль: </label>
+        <input type="password" id="passwordInput" /><br />
+        <button id="btnLogin">Войти</button>
+    </div>
+
+    <div id="chatBlock" class="hidden">
+        <hr />
+        <div>
+            <label>Режим:</label>
+            <select id="modeSelect">
+                <option value="all">Общий чат</option>
+                <option value="admin">Чат с админом</option>
+                <option value="group">Комната</option>
+                <option value="private">Приватный пользователь</option>
+            </select>
+
+            <label id="groupLabel" style="display:none;">
+                Комната:
+                <select id="groupSelect">
+                    <option value="General">General</option>
+                    <option value="Support">Support</option>
+                    <option value="Sales">Sales</option>
+                </select>
+            </label>
+
+            <label id="privateLabel" style="display:none;">Кому (username): <input id="privateUser" /></label>
+
+            <button id="btnJoinGroup" style="display:none;">Присоединиться</button>
+            <button id="btnLeaveGroup" style="display:none;">Покинуть</button>
+        </div>
+
+        <div>
+            <input id="messageInput" style="width:60%;" />
+            <button id="btnSend">Отправить</button>
+        </div>
+
+        <ul id="messagesList"></ul>
+    </div>
+
+    <script>
+                // @ts-nocheck
+                // Получение JWT токена
+                const getAccessToken = () => localStorage.getItem("jwtToken") ?? "";
+
+                // Создание подключения к SignalR
+                const connection = new signalR.HubConnectionBuilder()
+                    .withUrl("/chatHub", {
+                        accessTokenFactory: () => getAccessToken()
+                    })
+                    .withAutomaticReconnect()
+                    .build();
+
+                // Элементы
+                const messagesList = document.getElementById("messagesList");
+                const loginInput = document.getElementById("loginInput");
+                const passwordInput = document.getElementById("passwordInput");
+                const btnLogin = document.getElementById("btnLogin");
+                const btnSend = document.getElementById("btnSend");
+                const modeSelect = document.getElementById("modeSelect");
+                const groupLabel = document.getElementById("groupLabel");
+                const groupSelect = document.getElementById("groupSelect");
+                const btnJoinGroup = document.getElementById("btnJoinGroup");
+                const btnLeaveGroup = document.getElementById("btnLeaveGroup");
+                const privateLabel = document.getElementById("privateLabel");
+                const privateUser = document.getElementById("privateUser");
+                const chatBlock = document.getElementById("chatBlock");
+                const loginBlock = document.getElementById("loginBlock");
+
+                let currentUsername = "";
+
+                const escapeHtml = (unsafe) => {
+                    return unsafe
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;")
+                        .replace(/"/g, "&quot;")
+                        .replace(/'/g, "&#039;");
+                };
+
+                // Получить сообщение
+                connection.on("ReceiveMessage", (user, message, time) => {
+                    const li = document.createElement("li");
+                    li.textContent = `${escapeHtml(new Date(time).toLocaleString())} ${escapeHtml(user)}: ${escapeHtml(message)}`;
+                    messagesList.appendChild(li);
+                });
+
+                // Получить приватное сообщение сообщение
+                connection.on("ReceivePrivateMessage", (user, message, time) => {
+                    const li = document.createElement("li");
+                    li.textContent = `[Приват]${new Date(time).toLocaleDateString() + "  " + new Date(time).toLocaleTimeString() }   ${user}: ${message}`;
+                    li.style.fontWeight = "bold";
+                    messagesList.appendChild(li);
+                });
+
+                // Получить системное сообщение
+                connection.on("ReceiveSystemMessage", (message) => {
+                    const li = document.createElement("li");
+                    li.textContent = `[Система] ${message}`;
+                    li.style.color = "gray";
+                    messagesList.appendChild(li);
+                });
+
+                // Получить сообщение о потере соединения
+                connection.onreconnecting(error => {
+                    const li = document.createElement("li");
+                    li.textContent = "Соединение теряется, попытка переподключиться...";
+                    li.style.color = "orange";
+                    messagesList.appendChild(li);
+                });
+
+                // Получить сообщение о переподключении
+                connection.onreconnected(connectionId => {
+                    const li = document.createElement("li");
+                    li.textContent = "Переподключено, id: " + connectionId;
+                    li.style.color = "green";
+                    messagesList.appendChild(li);
+                });
+
+                // Авторизация (кнопка Войти)
+                btnLogin.addEventListener("click", async () => {
+                    const login = escapeHtml(loginInput.value.trim()); // Экранируем логин
+                    const password = passwordInput.value; // Пароль не выводится, экранирование не нужно
+
+                    if (!login || !password) {
+                        alert("Введите логин и пароль");
+                        return;
+                    }
+
+
+                    try {
+                        const response = await fetch("/api/auth/login", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ email: login, password: password })
+                        });
+
+                        if (!response.ok) {
+                            alert("Неверный логин или пароль");
+                            return;
+                        }
+
+                        const data = await response.json();
+                        localStorage.setItem("jwtToken", data.token);
+                        currentUsername = login;
+
+                        await connection.start();
+                        await connection.invoke("Register", login);
+                        chatBlock.classList.remove("hidden");
+                        loginBlock.classList.add("hidden");
+
+                        messagesList.appendChild(document.createElement("li")).textContent = "Вы вошли как " + login;
+
+
+                    } catch (err) {
+                        console.error(err);
+                        alert("Ошибка авторизации или подключения к SignalR");
+                    }
+                });
+
+                connection.on("LoadHistory", (messages) => {
+                    console.log("History messages received:", messages); // Логируем полученные данные
+
+                    messages.forEach(msg => {
+                        // Проверяем наличие полей
+                        const username = msg.fromUsername || msg.FromUsername || "Неизвестный";
+                        const text = msg.text || msg.Text || "Нет текста";
+                        const time = msg.sentAt ? new Date(msg.sentAt).toLocaleDateString() +"  "+ new Date(msg.sentAt).toLocaleTimeString() : "";
+
+                        const li = document.createElement("li");
+                        li.textContent = `[История ${time}] ${username}: ${text}`;
+                        li.style.color = "blue";
+                        messagesList.appendChild(li);
+                    });
+                });
+
+                //Присоединение к группе (кнопка Присоединиться к группе)
+                btnJoinGroup.addEventListener("click", async () => {
+                    const group = groupSelect.value;
+                    await connection.invoke("JoinGroup", group);
+                });
+
+                //Покинуть к группу (кнопка Покинуть к группу)
+                btnLeaveGroup.addEventListener("click", async () => {
+                    const group = groupSelect.value;
+                    await connection.invoke("LeaveGroup", group);
+                });
+
+                //Выбор новой группы (комбобокс)
+                modeSelect.addEventListener("change", () => {
+                    const mode = modeSelect.value;
+                    groupLabel.style.display = (mode === "group") ? "inline" : "none";
+                    btnJoinGroup.style.display = (mode === "group") ? "inline" : "none";
+                    btnLeaveGroup.style.display = (mode === "group") ? "inline" : "none";
+                    privateLabel.style.display = (mode === "private") ? "inline" : "none";
+                });
+
+                //Отправить сообщение (кнопка Отправить)
+                btnSend.addEventListener("click", async () => {
+                    const message = document.getElementById("messageInput").value;
+                    if (!message) return;
+                    const mode = modeSelect.value;
+                    try {
+                        if (mode === "all") {
+                            await connection.invoke("SendMessageToAll", message);
+                        } else if (mode === "admin") {
+                            await connection.invoke("SendMessageToAdmin", message);
+                        } else if (mode === "group") {
+                            const grp = groupSelect.value;
+                            await connection.invoke("SendMessageToGroup", grp, message);
+                        } else if (mode === "private") {
+                            const target = privateUser.value;
+                            if (!target) { alert("Введите username получателя"); return; }
+                            await connection.invoke("SendPrivateMessage", target, message);
+                        }
+                        document.getElementById("messageInput").value = "";
+                    } catch (err) {
+                        console.error(err.toString());
+                    }
+                });
+    </script>
+
+</body>
+</html>

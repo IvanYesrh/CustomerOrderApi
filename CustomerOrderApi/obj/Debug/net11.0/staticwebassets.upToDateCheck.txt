@@ -1,0 +1,2 @@
+wwwroot\chat.html
+C:\Users\Ivan\source\repos\CustomerOrderApi\CustomerOrderApi\wwwroot\chat.html

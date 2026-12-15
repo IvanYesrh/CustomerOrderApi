@@ -1,0 +1,17 @@
+version: '3.8'  # Версия синтаксиса Docker Compose
+
+services:       # Определение сервисов (контейнеров)
+  api:          # Название сервиса (можно изменить)
+    build: .    # Сборка образа из Dockerfile в текущей папке
+    environment: # Переменные окружения
+      - ASPNETCORE_ENVIRONMENT=Development  # Режим работы приложения (Development/Production)
+      - ASPNETCORE_URLS=http://+:80        # URL, на котором работает приложение
+      - ConnectionStrings__DefaultConnection2=Server=host.docker.internal;Database=CustomerOrderDb2;User Id=userDocker;Password=YourStrong!Passw0rd;TrustServerCertificate=True;Encrypt=True
+    ports:      # Проброс портов
+      - "${API_PORT}:80"  # Внешний порт → внутренний порт контейнера
+    networks:   # Подключение к сети
+      - app-network
+
+networks:       # Определение сетей
+  app-network:  # Имя сети
+    driver: bridge  # Тип сети (bridge — стандартная изолированная сеть)
